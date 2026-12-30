@@ -1030,7 +1030,15 @@ class NukiOpenerConst(NukiConst):
         "last_lock_action" / LockAction,
         "last_lock_action_trigger" / NukiConst.ActionTrigger,
         "last_lock_action_completion_status" / NukiConst.LockActionCompletionStatus,
-        "door_sensor_state" / NukiConst.DoorsensorState,
+        # Newer Opener responses append an undocumented seven-byte field.
+        "status_extension"
+        / Optional(
+            Struct(
+                "undocumented_state_bytes" / Bytes(7),
+                "accessory_battery_state" / Int8ul,
+            )
+        ),
+        "door_sensor_state" / Optional(NukiConst.DoorsensorState),
     )
 
     Config = Struct(
@@ -1055,6 +1063,7 @@ class NukiOpenerConst(NukiConst):
         "firmware_version" / Int8ul[3],
         "hardware_revision" / Int8ul[2],
         "timezone_id" / NukiConst.TimeZoneId,
+        "has_keypad_v2" / Optional(Int8ul),
     )
 
     NewConfig = Struct(
@@ -1086,6 +1095,8 @@ class NukiOpenerConst(NukiConst):
         "electric_strike_duration" / Int16ul,
         "disable_rto_after_ring" / Int8ul,
         "rto_timeout" / Int8ul,
+        # Undocumented byte observed between the timeout and suppression mask.
+        "rto_extra_byte" / Int8ul,
         "doorbell_suppression" / Int8ul,
         "doorbell_suppression_duration" / Int16ul,
         "sound_ring" / Int8ul,
@@ -1098,6 +1109,7 @@ class NukiOpenerConst(NukiConst):
         "double_button_press_action" / ButtonPressAction,
         "battery_type" / NukiConst.BatteryType,
         "automatic_battery_type_detection" / Int8ul,
+        "auto_update_enabled" / Optional(Int8ul),
     )
 
     NewAdvancedConfig = Struct(
@@ -1109,6 +1121,8 @@ class NukiOpenerConst(NukiConst):
         "electric_strike_duration" / Int16ul,
         "disable_rto_after_ring" / Int8ul,
         "rto_timeout" / Int8ul,
+        # Undocumented byte observed between the timeout and suppression mask.
+        "rto_extra_byte" / Int8ul,
         "doorbell_suppression" / Int8ul,
         "doorbell_suppression_duration" / Int16ul,
         "sound_ring" / Int8ul,
