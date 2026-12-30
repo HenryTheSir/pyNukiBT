@@ -9,11 +9,14 @@ from typing import Callable
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from bleak.backends.characteristic import BleakGATTCharacteristic
+
 try:
     from warnings import deprecated
 except ImportError:
+
     def deprecated(_reason):
         return lambda func: func
+
 
 import async_timeout
 
@@ -23,9 +26,17 @@ from nacl.bindings.crypto_box import crypto_box_beforenm
 from bleak import BleakClient, BleakError
 from bleak_retry_connector import establish_connection, BleakClientWithServiceCache
 
-from .const import NukiErrorException, NukiLockConst, NukiUltraConst, NukiOpenerConst, NukiConst, crcCalc
+from .const import (
+    NukiErrorException,
+    NukiLockConst,
+    NukiUltraConst,
+    NukiOpenerConst,
+    NukiConst,
+    crcCalc,
+)
 
 logger = logging.getLogger(__name__)
+
 
 class NukiDevice:
     def __init__(
@@ -54,6 +65,7 @@ class NukiDevice:
         self.last_state = None
         self._last_update_state_successful = False
         self.config = {}
+        self.advanced_config = {}
         self._poll_needed = True
         self._poll_needed_config = True
         self.last_action_status = None
@@ -102,7 +114,9 @@ class NukiDevice:
             if manufacturer_data[0] != 0x02:
                 # Ignore HomeKit advertisement
                 return
-            logger.debug(f"Received beacon from {device.address}, RSSI: {advertisement_data.rssi}")
+            logger.debug(
+                f"Received beacon from {device.address}, RSSI: {advertisement_data.rssi}"
+            )
             tx_p = manufacturer_data[-1]
 
             # Don't change the device if we are in the middle of using it.
@@ -168,27 +182,29 @@ class NukiDevice:
         self,
         cmd: NukiConst.NukiCommand,
         payload: dict,
-        aggregate_messages = None,
+        aggregate_messages=None,
         expected_response: NukiConst.NukiCommand = None,
         response_retry: int = None,
     ):
-        return await self._send_encrypted_command(cmd, payload, aggregate_messages, expected_response, response_retry)
+        return await self._send_encrypted_command(
+            cmd, payload, aggregate_messages, expected_response, response_retry
+        )
 
     async def _send_encrypted_command(
         self,
         cmd: NukiConst.NukiCommand,
         payload: dict,
-        aggregate_messages = None,
+        aggregate_messages=None,
         expected_response: NukiConst.NukiCommand = None,
         response_retry: int = None,
-        auth_id = None,
-        characteristic = None,
+        auth_id=None,
+        characteristic=None,
     ):
         if not auth_id:
             auth_id = self._auth_id
         if not characteristic:
             characteristic = self._const.BLE_CHAR
-        logger.info(f"Sending encrypted command: {auth_id.hex()} {cmd} {payload}")
+        logger.info("Sending encrypted command: %s", cmd)
         unencrypted = self._const.NukiMessage.build(
             {
                 "auth_id": auth_id,
@@ -202,7 +218,11 @@ class NukiDevice:
         message = nonce + auth_id + length + encrypted
         logger.info(f"sending encrypted command {cmd}")
         return await self._send_command(
-            characteristic, message, aggregate_messages=aggregate_messages, expected_response=expected_response, response_retry=response_retry,
+            characteristic,
+            message,
+            aggregate_messages=aggregate_messages,
+            expected_response=expected_response,
+            response_retry=response_retry,
         )
 
     def _decrypt_message(self, data: bytes):
@@ -237,7 +257,9 @@ class NukiDevice:
         for callback in self._callbacks:
             callback(cmd)
 
-    def subscribe(self, callback: Callable[[NukiConst.NukiCommand], None]) -> Callable[[], None]:
+    def subscribe(
+        self, callback: Callable[[NukiConst.NukiCommand], None]
+    ) -> Callable[[], None]:
         """Subscribe to device notifications."""
         self._callbacks.append(callback)
 
@@ -252,19 +274,26 @@ class NukiDevice:
             ble_device = self._get_ble_device(self._address)
         if ble_device:
             if self._ble_device == ble_device:
-                #no need to create new client if it is the same ble_device
+                # no need to create new client if it is the same ble_device
                 return
             self._ble_device = ble_device
         elif not self._ble_device:
-             self._ble_device = BLEDevice(address=self._address, details=None, name=self._name, rssi=self.rssi)
+            self._ble_device = BLEDevice(
+                address=self._address, details=None, name=self._name, rssi=self.rssi
+            )
 
     async def _notification_handler(self, sender: BleakGATTCharacteristic, data):
         try:
             logger.debug(f"Got incoming message from: {sender}")
-            encrypted = (sender.uuid != self._const.BLE_PAIRING_CHAR) # Do not encrypt BLE_PAIRING_CHAR messages
+            encrypted = (
+                sender.uuid != self._const.BLE_PAIRING_CHAR
+            )  # Do not encrypt BLE_PAIRING_CHAR messages
 
             # The pairing handler is not encrypted besides the final message, _nextUltraPairingMessageEncrypted overrides the default behaviour above
-            if self._device_type == NukiConst.NukiDeviceType.SMARTLOCK_ULTRA and self._nextUltraPairingMessageEncrypted:
+            if (
+                self._device_type == NukiConst.NukiDeviceType.SMARTLOCK_ULTRA
+                and self._nextUltraPairingMessageEncrypted
+            ):
                 self._nextUltraPairingMessageEncrypted = False
                 encrypted = True
 
@@ -274,7 +303,9 @@ class NukiDevice:
 
             if msg.command == self._const.NukiCommand.ERROR_REPORT:
                 if msg.payload.error_code == self._const.ErrorCode.P_ERROR_NOT_PAIRING:
-                    logger.error("UNPAIRED! Put Nuki in pairing mode by pressing the button 6 seconds, Then try again")
+                    logger.error(
+                        "UNPAIRED! Put Nuki in pairing mode by pressing the button 6 seconds, Then try again"
+                    )
                 else:
                     logger.error(
                         f"Error {msg.payload.error_code}, command {msg.payload.command_identifier}"
@@ -314,9 +345,15 @@ class NukiDevice:
             elif msg.command != self._const.NukiCommand.STATUS:
                 # NukiCommand.STATUS command may be sent without a command waiting for it,
                 # for example when status is changed from ACCEPTED to COMPLETED
-                logger.error("%s: Received unsolicited notification: %s", self._name, msg)
-                if msg.command == self._expected_response and (not self._notify_future or self._notify_future.done()):
-                    logger.error("received expected response but no active notify_future {self._notify_future}")
+                logger.error(
+                    "%s: Received unsolicited notification: %s", self._name, msg
+                )
+                if msg.command == self._expected_response and (
+                    not self._notify_future or self._notify_future.done()
+                ):
+                    logger.error(
+                        "received expected response but no active notify_future {self._notify_future}"
+                    )
                 else:
                     logger.error("was expecting %s", self._expected_response)
 
@@ -334,16 +371,18 @@ class NukiDevice:
                 raise ex
 
     async def _send_command(
-        self, characteristic, command,
-        aggregate_messages = None,
+        self,
+        characteristic,
+        command,
+        aggregate_messages=None,
         expected_response: NukiConst.NukiCommand = None,
-        response_retry: int = None
+        response_retry: int = None,
     ):
         if not response_retry:
             response_retry = self.response_retry
         async with self._send_cmd_lock:
             msg = None
-            last_exc=None
+            last_exc = None
             # Sometimes we do not get a response from the lock, retry several times
             for j in range(1, response_retry + 1):
                 try:
@@ -359,17 +398,23 @@ class NukiDevice:
                         try:
                             await self.connect()
                             logger.info(f"Sending data to Nuki")
-                            await self._client.write_gatt_char(characteristic, command, response=True)
+                            await self._client.write_gatt_char(
+                                characteristic, command, response=True
+                            )
                         except BleakError as exc:
                             last_exc = exc
-                            logger.warning(f"Error while sending data on attempt {j},{i}")
+                            logger.warning(
+                                f"Error while sending data on attempt {j},{i}"
+                            )
                             logger.warning(exc, exc_info=True)
                             await asyncio.sleep(self.retry_interval)
                         else:
                             logger.info(f"Data sent on attempt {j},{i}")
                             break
                     else:
-                        logger.error(f'Too many failed attempts when trying to send data. Giving up')
+                        logger.error(
+                            f"Too many failed attempts when trying to send data. Giving up"
+                        )
                         self.last_action_status = last_exc.__class__
                         self.last_error_command = None
                         raise last_exc
@@ -377,9 +422,11 @@ class NukiDevice:
                     if expected_response:
                         async with async_timeout.timeout(self.command_response_timeout):
                             msg = await self._notify_future
-                except(CancelledError, TimeoutError) as exc:
+                except (CancelledError, TimeoutError) as exc:
                     last_exc = exc
-                    logger.warning(f"Timeout while waiting for response {expected_response} on attempt {j}")
+                    logger.warning(
+                        f"Timeout while waiting for response {expected_response} on attempt {j}"
+                    )
                 else:
                     break
                 finally:
@@ -387,7 +434,9 @@ class NukiDevice:
                     self._expected_response = None
                     self._aggregate_messages = None
             else:
-                logger.error(f'Too many failed attempts waiting for response. Giving up')
+                logger.error(
+                    f"Too many failed attempts waiting for response. Giving up"
+                )
                 self.last_action_status = last_exc.__class__
                 self.last_error_command = None
                 raise last_exc
@@ -411,12 +460,10 @@ class NukiDevice:
                 return
 
             self._client = await establish_connection(
-                BleakClientWithServiceCache,
-                self._ble_device,
-                f"Nuki {self._address}"
+                BleakClientWithServiceCache, self._ble_device, f"Nuki {self._address}"
             )
-            
-            if (not self._device_type or not self._const):
+
+            if not self._device_type or not self._const:
                 services = self._client.services
                 if services.get_characteristic(NukiOpenerConst.BLE_PAIRING_CHAR):
                     self._device_type = NukiConst.NukiDeviceType.OPENER
@@ -428,7 +475,9 @@ class NukiDevice:
                     self._device_type = NukiConst.NukiDeviceType.SMARTLOCK_ULTRA
                     self._const = NukiUltraConst
                 else:
-                    logger.error("Could not determine device type based on available BLE characteristics.")
+                    logger.error(
+                        "Could not determine device type based on available BLE characteristics."
+                    )
                     logger.exception(NukiErrorException)
             await self._safe_start_notify(
                 self._const.BLE_PAIRING_CHAR, self._notification_handler
@@ -453,7 +502,7 @@ class NukiDevice:
         if self._update_state_lock.locked():
             logger.info("update state already in progress, waiting.")
             async with self._update_state_lock:
-                #if last update wasn't successful, retry so caller can get the exception.
+                # if last update wasn't successful, retry so caller can get the exception.
                 if self._last_update_state_successful:
                     return
         async with self._update_state_lock:
@@ -490,7 +539,11 @@ class NukiDevice:
         )
 
     async def lock_action(
-        self, action: NukiConst.LockAction, new_lock_state: NukiConst.LockState = None, name_suffix: str = None, wait_for_completed: bool =False
+        self,
+        action: NukiConst.LockAction,
+        new_lock_state: NukiConst.LockState = None,
+        name_suffix: str = None,
+        wait_for_completed: bool = False,
     ):
         logger.info(f"Lock action {action}")
         async with self._operation_lock:
@@ -523,8 +576,10 @@ class NukiDevice:
                     try:
                         async with async_timeout.timeout(self.command_response_timeout):
                             msg = await self._notify_future
-                    except(CancelledError, TimeoutError) as exc:
-                        logger.warning(f"Timeout while waiting for response {self._expected_response}")
+                    except (CancelledError, TimeoutError) as exc:
+                        logger.warning(
+                            f"Timeout while waiting for response {self._expected_response}"
+                        )
                     finally:
                         self._notify_future = None
                         self._expected_response = None
@@ -550,33 +605,152 @@ class NukiDevice:
             self.config = msg
             logger.debug(f"Config: {self.config}")
             self._poll_needed_config = False
+            if self.device_type == NukiConst.NukiDeviceType.OPENER:
+                self.advanced_config = {}
+                commands = self._const.NukiCommand
+                try:
+                    challenge = await self._send_encrypted_command(
+                        commands.REQUEST_DATA,
+                        {"command": commands.CHALLENGE},
+                        expected_response=commands.CHALLENGE,
+                        response_retry=1,
+                    )
+                    self.advanced_config = await self._send_encrypted_command(
+                        commands.REQUEST_ADVANCED_CONFIG,
+                        {"nonce": challenge["nonce"]},
+                        expected_response=commands.ADVANCED_CONFIG,
+                        response_retry=1,
+                    )
+                except (
+                    BleakError,
+                    NukiErrorException,
+                    TimeoutError,
+                    construct.ConstructError,
+                ) as err:
+                    logger.debug("Opener advanced configuration unavailable: %s", err)
+
+    async def _opener_challenge(self):
+        commands = self._const.NukiCommand
+        return await self._send_encrypted_command(
+            commands.REQUEST_DATA,
+            {"command": commands.CHALLENGE},
+            expected_response=commands.CHALLENGE,
+            response_retry=1,
+        )
+
+    async def _read_opener_advanced_config(self):
+        commands = self._const.NukiCommand
+        challenge = await self._opener_challenge()
+        return await self._send_encrypted_command(
+            commands.REQUEST_ADVANCED_CONFIG,
+            {"nonce": challenge["nonce"]},
+            expected_response=commands.ADVANCED_CONFIG,
+            response_retry=1,
+        )
+
+    async def set_doorbell_suppression(self, security_pin, *, mask=None, duration=None):
+        return await self._set_opener_settings(
+            security_pin,
+            (
+                ("doorbell_suppression", mask, 7),
+                ("doorbell_suppression_duration", duration, 65535),
+            ),
+        )
+
+    async def set_ring_to_open_config(
+        self, security_pin, *, timeout=None, disable_after_ring=None
+    ):
+        """Update the supplied RTO settings and verify the stored values."""
+        return await self._set_opener_settings(
+            security_pin,
+            (
+                ("rto_timeout", timeout, 255),
+                ("disable_rto_after_ring", disable_after_ring, 1),
+            ),
+        )
+
+    async def _set_opener_settings(self, security_pin, fields):
+        if self.device_type != NukiConst.NukiDeviceType.OPENER:
+            raise ValueError("Doorbell suppression is only supported by the Opener")
+        if type(security_pin) is not int or not 0 <= security_pin <= 65535:
+            raise ValueError("A valid Opener security PIN is required")
+        changes = {}
+        for key, value, maximum in fields:
+            if value is not None:
+                if type(value) is not int or not 0 <= value <= maximum:
+                    raise ValueError(
+                        f"{key} must be an integer between 0 and {maximum}"
+                    )
+                changes[key] = value
+        if not changes:
+            raise ValueError("Supply at least one Opener setting")
+        commands = self._const.NukiCommand
+        async with self._operation_lock:
+            current = await self._read_opener_advanced_config()
+            self.advanced_config = current
+            if all(current[key] == value for key, value in changes.items()):
+                return current
+            challenge = await self._opener_challenge()
+            self._poll_needed_config = True
+            self.advanced_config = {}
+            status = await self._send_encrypted_command(
+                commands.SET_ADVANCED_CONFIG,
+                {
+                    **current,
+                    **changes,
+                    "nonce": challenge["nonce"],
+                    "security_pin": security_pin,
+                },
+                expected_response=commands.STATUS,
+                response_retry=1,
+            )
+            self.advanced_config = await self._read_opener_advanced_config()
+            if status.status not in (
+                NukiConst.StatusCode.ACCEPTED,
+                NukiConst.StatusCode.COMPLETED,
+            ) or any(
+                self.advanced_config[key] != value for key, value in changes.items()
+            ):
+                raise RuntimeError("Opener did not confirm the requested settings")
+            return self.advanced_config
 
     async def pair(self, security_pin=None):
-        if self._device_type == NukiConst.NukiDeviceType.SMARTLOCK_ULTRA and security_pin is None:
-            raise ValueError("security_pin is required for pairing with Nuki Smart Lock Ultra")
+        if (
+            self._device_type == NukiConst.NukiDeviceType.SMARTLOCK_ULTRA
+            and security_pin is None
+        ):
+            raise ValueError(
+                "security_pin is required for pairing with Nuki Smart Lock Ultra"
+            )
         async with self._operation_lock:
             self._nextUltraPairingMessageEncrypted = False
             payload = self._const.NukiCommand.build(self._const.NukiCommand.PUBLIC_KEY)
             cmd = self._prepare_command(self._const.NukiCommand.REQUEST_DATA, payload)
             msg = await self._send_command(
-                self._const.BLE_PAIRING_CHAR, cmd, expected_response=self._const.NukiCommand.PUBLIC_KEY
+                self._const.BLE_PAIRING_CHAR,
+                cmd,
+                expected_response=self._const.NukiCommand.PUBLIC_KEY,
             )
             self._nuki_public_key = msg["public_key"]
             self._create_shared_key()
-            logger.info(f"Nuki {self._address} public key: {self._nuki_public_key.hex()}")
+            logger.info(
+                f"Nuki {self._address} public key: {self._nuki_public_key.hex()}"
+            )
             cmd = self._prepare_command(
                 self._const.NukiCommand.PUBLIC_KEY, self._bridge_public_key
             )
             msg = await self._send_command(
-                self._const.BLE_PAIRING_CHAR, cmd, expected_response=self._const.NukiCommand.CHALLENGE
+                self._const.BLE_PAIRING_CHAR,
+                cmd,
+                expected_response=self._const.NukiCommand.CHALLENGE,
             )
-            value_r = (
-                self._bridge_public_key + self._nuki_public_key + msg["nonce"]
-            )
+            value_r = self._bridge_public_key + self._nuki_public_key + msg["nonce"]
             payload = hmac.new(
                 self._shared_key, msg=value_r, digestmod=hashlib.sha256
             ).digest()
-            cmd = self._prepare_command(self._const.NukiCommand.AUTHORIZATION_AUTHENTICATOR, payload)
+            cmd = self._prepare_command(
+                self._const.NukiCommand.AUTHORIZATION_AUTHENTICATOR, payload
+            )
 
             if self._device_type == NukiConst.NukiDeviceType.SMARTLOCK_ULTRA:
                 msg = await self._send_command(
@@ -665,7 +839,9 @@ class NukiDevice:
                     raise
             return msg.status == self._const.StatusCode.COMPLETED
 
-    async def request_log_entries(self, security_pin, sort_order=0x01, count=1, start_index=0):
+    async def request_log_entries(
+        self, security_pin, sort_order=0x01, count=1, start_index=0
+    ):
         logger.info(f"request {count} log entries, start={start_index}")
         async with self._operation_lock:
             msg = await self._send_encrypted_command(
@@ -684,7 +860,9 @@ class NukiDevice:
             msg = await self._send_encrypted_command(
                 self._const.NukiCommand.REQUEST_LOG_ENTRIES,
                 payload,
-                aggregate_messages=[self._const.NukiCommand.LOG_ENTRY,],
+                aggregate_messages=[
+                    self._const.NukiCommand.LOG_ENTRY,
+                ],
                 expected_response=self._const.NukiCommand.STATUS,
             )
             logger.info(f"request_log_entries: {msg.status}")
@@ -693,7 +871,7 @@ class NukiDevice:
         return ret
 
     async def update_nuki_time(self, security_pin, new_time=None):
-        logger.info(f'Update Nuki time to {new_time}')
+        logger.info(f"Update Nuki time to {new_time}")
         async with self._operation_lock:
             msg = await self._send_encrypted_command(
                 self._const.NukiCommand.REQUEST_DATA,
@@ -703,7 +881,7 @@ class NukiDevice:
             if not new_time:
                 # Get current time as late as possible, to avoid large delays between getting current time and sending
                 # that time to the lock (which will case a time difference).
-                new_time=datetime.now(UTC)
+                new_time = datetime.now(UTC)
             payload = {
                 "time": new_time,
                 "nonce": msg.nonce,
