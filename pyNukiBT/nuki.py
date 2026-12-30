@@ -204,7 +204,11 @@ class NukiDevice:
             auth_id = self._auth_id
         if not characteristic:
             characteristic = self._const.BLE_CHAR
-        logger.info("Sending encrypted command: %s", cmd)
+        logger.debug(
+            "Sending encrypted command %s; expected response: %s",
+            cmd,
+            expected_response,
+        )
         unencrypted = self._const.NukiMessage.build(
             {
                 "auth_id": auth_id,
@@ -216,7 +220,6 @@ class NukiDevice:
         encrypted = self._box.encrypt(unencrypted, nonce)[24:]
         length = len(encrypted).to_bytes(2, "little")
         message = nonce + auth_id + length + encrypted
-        logger.info(f"sending encrypted command {cmd}")
         return await self._send_command(
             characteristic,
             message,
@@ -240,13 +243,15 @@ class NukiDevice:
             # We don't want to fail in this case, but we do want to log it to see if it is still happening.
             if msg.crc == 0:
                 logger.warning(f"got message with crc=0. cmd:{msg.command}")
-        except construct.core.ChecksumError as ex:
-            logger.error(f"Checksum error in incoming message {ex}")
+        except construct.core.ChecksumError:
+            logger.error("Checksum error in incoming Nuki message")
             raise
 
         if msg and len(msg.unknown) != 0:
             logger.warning(
-                f"Got unexpected message length for command {msg.command}. Got {len(msg.unknown)} unknown bytes with value: {msg.unknown}"
+                "Unexpected message length for %s: %d unparsed bytes",
+                msg.command,
+                len(msg.unknown),
             )
 
         return msg
@@ -345,17 +350,12 @@ class NukiDevice:
             elif msg.command != self._const.NukiCommand.STATUS:
                 # NukiCommand.STATUS command may be sent without a command waiting for it,
                 # for example when status is changed from ACCEPTED to COMPLETED
-                logger.error(
-                    "%s: Received unsolicited notification: %s", self._name, msg
+                logger.debug(
+                    "Unmatched Nuki notification: command=%s, expected=%s, waiting=%s",
+                    msg.command,
+                    self._expected_response,
+                    self._notify_future is not None and not self._notify_future.done(),
                 )
-                if msg.command == self._expected_response and (
-                    not self._notify_future or self._notify_future.done()
-                ):
-                    logger.error(
-                        "received expected response but no active notify_future {self._notify_future}"
-                    )
-                else:
-                    logger.error("was expecting %s", self._expected_response)
 
         except Exception as ex:
             if isinstance(ex, NukiErrorException):
@@ -403,10 +403,13 @@ class NukiDevice:
                             )
                         except BleakError as exc:
                             last_exc = exc
-                            logger.warning(
-                                f"Error while sending data on attempt {j},{i}"
+                            logger.debug(
+                                "BLE send failed on attempt %d,%d; expected response: %s; error: %s",
+                                j,
+                                i,
+                                expected_response,
+                                exc,
                             )
-                            logger.warning(exc, exc_info=True)
                             await asyncio.sleep(self.retry_interval)
                         else:
                             logger.info(f"Data sent on attempt {j},{i}")
@@ -603,7 +606,7 @@ class NukiDevice:
                 expected_response=self._const.NukiCommand.CONFIG,
             )
             self.config = msg
-            logger.debug(f"Config: {self.config}")
+            logger.debug("Received Nuki configuration")
             self._poll_needed_config = False
             if self.device_type == NukiConst.NukiDeviceType.OPENER:
                 self.advanced_config = {}
@@ -866,7 +869,7 @@ class NukiDevice:
                 expected_response=self._const.NukiCommand.STATUS,
             )
             logger.info(f"request_log_entries: {msg.status}")
-            logger.debug(self._messages)
+            logger.debug("Received %d Nuki activity log entries", len(self._messages))
             ret = self._messages
         return ret
 
